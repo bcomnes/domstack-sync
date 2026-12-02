@@ -13,9 +13,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import type { PluginUiEvent } from '../plugin-types.ts'
 import { getBoundPort, listenOnPort } from '../ports.ts'
-import type { BsClientInfo } from '../sockets.ts'
-import type { BrowserLocationMessage, UiElementDescriptor } from '../protocol.ts'
-import type { ClientRuntimeOptions, ClientRuntimeOptionsPatch } from '../protocol.ts'
+import type { BrowserLocationMessage, BsClientInfo, ClientRuntimeOptions, ClientRuntimeOptionsPatch, UiElementDescriptor } from '../protocol.ts'
 import type {
   NetworkThrottleServerInfo,
   NetworkThrottleState,

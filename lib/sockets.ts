@@ -2,23 +2,10 @@ import { EventEmitter } from 'node:events'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { ServerToClientMessage, GhostMessage, PathScopedGhostMessage, ClientInfoMessage, ClientRuntimeOptions } from './protocol.ts'
+import type { BrowserInfo, BsClientInfo, ServerToClientMessage, GhostMessage, PathScopedGhostMessage, ClientInfoMessage, ClientRuntimeOptions } from './protocol.ts'
 import type { Logger as PinoLogger } from 'pino'
 
-export interface BrowserInfo {
-  name: string
-  version: string
-}
-
-export interface BsClientInfo {
-  id: string
-  ua: string
-  browser: BrowserInfo
-  connectedAt: number
-  pathname: string
-  path: string
-  href: string | null
-}
+export type { BrowserInfo, BsClientInfo }
 
 export interface SocketsOptions {
   logger: PinoLogger

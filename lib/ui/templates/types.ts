@@ -1,4 +1,4 @@
-import type { BsClientInfo } from '../../sockets.ts'
+import type { BsClientInfo } from '../../protocol.ts'
 import type {
   HistoryEntry,
   NetworkThrottleServerInfo,

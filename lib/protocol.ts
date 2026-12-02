@@ -1,3 +1,18 @@
+export interface BrowserInfo {
+  name: string
+  version: string
+}
+
+export interface BsClientInfo {
+  id: string
+  ua: string
+  browser: BrowserInfo
+  connectedAt: number
+  pathname: string
+  path: string
+  href: string | null
+}
+
 export interface FormsGhostModeOptions {
   submit: boolean
   inputs: boolean

@@ -1,5 +1,4 @@
-import type { BsClientInfo } from '../sockets.ts'
-import type { ClientRuntimeOptions, ClientRuntimeOptionsPatch } from '../protocol.ts'
+import type { BsClientInfo, ClientRuntimeOptions, ClientRuntimeOptionsPatch } from '../protocol.ts'
 import type { BrowserSyncPluginPage, PluginUiEvent } from '../plugin-types.ts'
 
 export type { BsClientInfo }

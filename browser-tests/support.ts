@@ -2,7 +2,7 @@ import { expect, test as base, type Page } from '@playwright/test'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, parseOptions, type BsInstance } from '../index.ts'
-import type { BsClientInfo } from '../lib/sockets.ts'
+import type { BsClientInfo } from '../lib/protocol.ts'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
