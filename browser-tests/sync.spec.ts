@@ -181,7 +181,8 @@ test('mirrors clicks when page code stops propagation', async ({ context, page, 
 })
 
 test('mirrors text, toggle, select, reset, and submit form behavior', async ({ context, page, startServer }) => {
-  const bs = await startServer()
+  // Exercise form messages alone so a mirrored click cannot also submit the form.
+  const bs = await startServer({ ghostMode: { clicks: false, location: false } })
   const target = await context.newPage()
   await Promise.all([
     gotoAndWaitForClient(page, bs, '/forms.html#source'),
@@ -204,8 +205,7 @@ test('mirrors text, toggle, select, reset, and submit form behavior', async ({ c
   await expect(target.locator('#text-input')).toHaveValue('initial')
   await expect(target.locator('#checkbox-input')).not.toBeChecked()
 
-  await Promise.all([
-    target.waitForURL(/\/submitted\.html/),
-    page.locator('#submit-button').click(),
-  ])
+  await page.locator('#submit-button').click()
+  await expect(target).toHaveURL(/\/submitted\.html/)
+  await expect(target.getByRole('heading', { name: 'Submitted fixture' })).toBeVisible()
 })
