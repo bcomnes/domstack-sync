@@ -13,9 +13,29 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
 import type { Server } from 'node:http'
 import type { SessionInfo } from './session-registry.ts'
+import { createDestinationClaimRegistry } from './destination-claims.ts'
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const cliPath = resolve(__dirname, 'cli.ts')
+
+test('cli: claims inspects owners, refuses a live clear, and requires confirmation for offline repair', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dss-cli-claims-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const directory = join(root, 'claims')
+  const owner = await createDestinationClaimRegistry({ directory }).claim(join(root, 'public'))
+  const options = ['--directory', directory]
+  const inspected = await run(['claims', 'inspect', owner.id, ...options])
+  assert.equal(inspected.code, 0, inspected.stderr)
+  assert.equal(JSON.parse(inspected.stdout).pid, process.pid)
+  const denied = await run(['claims', 'clear', owner.id, ...options])
+  assert.equal(denied.code, 1)
+  assert.match(denied.stderr, /may still be running/)
+  const preview = await run(['claims', 'repair', '--offline', owner.id, ...options])
+  assert.equal(preview.code, 0, preview.stderr)
+  assert.match(preview.stdout, /Would quarantine/)
+  assert.ok(existsSync(join(directory, `${owner.id}.json`)))
+  await owner.release()
+})
 
 const defaultRegistryDirectory = mkdtempSync(join(tmpdir(), 'dss-cli-registry-'))
 test.after(() => rmSync(defaultRegistryDirectory, { recursive: true, force: true }))

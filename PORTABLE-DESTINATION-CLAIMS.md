@@ -1,9 +1,10 @@
-# Portable destination claims (draft)
+# Portable destination claims
 
 [DOMStack #353](https://github.com/bcomnes/domstack/pull/353) prevents cooperating builds and watchers from writing to the same or nested output directories.
 It currently uses `fs-native-extensions`, whose published `1.5.5` package does not provide the Linux x64 musl prebuild that the loader expects on Alpine.
 Move the reusable claim mechanism to `@domstack/sync` using Node's filesystem APIs, then wire DOMStack's builder and watcher to it in a follow-up PR.
-This draft does not implement the API or CLI below.
+This repository implements the claim API and `domstack-sync claims` recovery commands.
+The DOMStack writer integration remains a follow-up.
 
 ## Ownership protocol
 
@@ -24,32 +25,32 @@ This draft does not implement the API or CLI below.
   Never reclaim based on elapsed time, an expired discovery lease, or lack of heartbeat.
   A PID that still exists, is inaccessible, or cannot be checked is not evidence that a claim is safe to clear.
 
-## Recovery UX for the DOMStack CLI follow-up
+## Recovery UX
 
 A conflict error should print the blocked path, the **owner's** canonical path, PID, and claim ID, plus exact commands to inspect and clear that ID.
 A conflict with a parent output may need clearing the parent's claim rather than the attempted destination.
 Only suggest the gate recovery path for a registry gate error.
 
-Example destination conflict (proposed commands):
+Example destination conflict:
 
 ```text
-DOMSTACK_DESTINATION_IN_USE: /work/site/public/blog is covered by /work/site/public
-Owner: watcher, PID 4312, claim <claim-id>
-Stop the owning build or watcher, then retry. If it exited without releasing the claim:
-  domstack claims inspect <claim-id>
-  domstack claims clear <claim-id>
+Destination is in use by another domstack build or watcher: "/work/site/public/blog"
+Owner: watch, PID 4312, destination "/work/site/public", claim <claim-id>.
+Stop the owning process and retry. If it exited without releasing the claim:
+  domstack-sync claims inspect <claim-id>
+  domstack-sync claims clear <claim-id>
 ```
 
 1. Stop the owner normally if it is still running and retry the build.
 2. If the process crashed, inspect the printed claim ID and confirm the destination and owner.
-3. Run `domstack claims clear <claim-id>` and retry.
+3. Run `domstack-sync claims clear <claim-id>` and retry.
    The command must re-read the same claim under the registry gate, refuse a replaced or unknown claim, and clear only when the recorded local PID can be confirmed absent.
    If the PID is live, reused, or inaccessible, the command must refuse and explain the offline recovery path rather than offering a live override.
 
 If the gate is abandoned, its owner metadata is missing, or PID reuse prevents a normal clear, stop **all** DOMStack writers sharing that store and disable anything that could restart them before attempting offline recovery.
 The error should print the store path and the specific gate or claim involved.
-Provide a separate offline-only recovery command (proposed `domstack claims repair --offline`) that previews what it would change and requires explicit confirmation after the operator has quiesced all writers.
-It should repair the gate or selected affected records, never delete generated site output, and never be suggested while any writer could still acquire or hold a claim.
+Use `domstack-sync claims repair --offline <gate-or-claim-id>` to preview and add `--confirm` to quarantine the selected entry after quiescing all writers.
+The command never deletes generated output and cannot verify that writers are actually stopped.
 There is no safe online override for an ambiguous owner.
 
 ## Acceptance criteria

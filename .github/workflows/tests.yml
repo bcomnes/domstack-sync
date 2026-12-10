@@ -21,10 +21,29 @@ jobs:
       uses: actions/setup-node@v7
       with:
         node-version: ${{ matrix.node }}
-    - run: npm ci
+    - run: npm install --no-package-lock
     - run: npx playwright install --with-deps chromium
     - run: npm run build
     - run: npm test --color=always
+
+  destination-claims:
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: 'lts/*'
+    - run: node --test --test-reporter=dot lib/destination-claims.test.ts
+    - if: runner.os == 'Linux'
+      run: docker run --rm -v "$PWD:/work:ro" -w /work node:lts-alpine node --test --test-reporter=dot lib/destination-claims.test.ts
 
   automerge:
     needs: test

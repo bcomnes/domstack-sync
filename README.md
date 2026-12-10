@@ -52,6 +52,21 @@ On POSIX the registry uses `$XDG_RUNTIME_DIR/domstack-sessions` when set to an a
 
 Library consumers can import `createSessionRegistry()` to register, update, dispose, list, and look up sessions independently of an HTTP server. Library `createServer()` calls are not registered automatically.
 
+### Destination claims
+
+Library consumers can use `createDestinationClaimRegistry()` to prevent concurrent writes to identical or nested output directories without a native addon.
+Acquire with `registry.claim(destination, 'build')` (or `'watch'`) before cleaning or writing, and call `await claim.release()` after all writes have drained.
+All cooperating writers must use the same private, local claim store and must share a PID namespace.
+
+If a conflict reports a claim ID, stop the owning writer and retry first.
+If it crashed, use `domstack-sync claims inspect <id>` and then `domstack-sync claims clear <id>`.
+Clearing refuses if the owner PID cannot be confirmed absent; a paused, inaccessible, or reused PID is not safe to clear online.
+Use `--directory <path>` with these commands if the caller configured a non-default store.
+
+For a stuck gate or ambiguous owner, first stop all writers using that store and disable automatic restarts.
+Run `domstack-sync claims repair --offline <gate-or-claim-id>` to preview, then repeat with `--confirm` to quarantine that one entry without touching generated output.
+The command cannot verify that all writers are stopped; that is the operator's responsibility.
+
 ### CLI flags
 
 | Flag | Default | Description |
