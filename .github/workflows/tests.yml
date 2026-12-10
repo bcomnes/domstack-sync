@@ -1,6 +1,9 @@
 name: tests
 
-on: [pull_request, push]
+on:
+  pull_request:
+  push:
+    branches: [master]
 
 env:
   FORCE_COLOR: 1
@@ -8,26 +11,61 @@ env:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
 
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        node: ['lts/*']
+        os: [ubuntu-latest, macos-latest]
 
     steps:
     - uses: actions/checkout@v7
-    - name: Use Node.js ${{ matrix.node }}
-      uses: actions/setup-node@v7
       with:
-        node-version: ${{ matrix.node }}
-    - run: npm ci
-    - run: npx playwright install --with-deps chromium
+        persist-credentials: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 'lts/*'
+    - run: npm install --no-package-lock
     - run: npm run build
-    - run: npm test --color=always
+    - run: npm run test:lint
+    - run: npm run test:tsc
+    - run: npm run test:node-test
+
+  browser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 'lts/*'
+    - run: npm install --no-package-lock
+    - run: npx playwright install --with-deps chromium
+    - run: npm run test:playwright
+    - name: Upload browser failure artifacts
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        path: test-results/playwright/
+        if-no-files-found: ignore
+
+  alpine:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - name: Test destination claims on Alpine
+      run: docker run --rm -v "$PWD:/work:ro" -w /work node:lts-alpine node --test --test-reporter=dot lib/destination-claims.test.ts
 
   automerge:
-    needs: test
+    needs: [test, browser, alpine]
     if: ${{ github.actor == 'dependabot[bot]' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/actions/') }}
     runs-on: ubuntu-latest
     permissions:

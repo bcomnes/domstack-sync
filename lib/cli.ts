@@ -7,6 +7,7 @@ import { printHelpText } from 'argsclopts'
 import { createServer } from './server.ts'
 import { parseOptions } from './options.ts'
 import type { BsOptions, BsOptionsInput } from './options.ts'
+import { createDestinationClaimRegistry } from './destination-claims.ts'
 import { createSessionRegistry } from './session-registry.ts'
 import type { SessionRegistration } from './session-registry.ts'
 
@@ -127,8 +128,42 @@ function formatError (err: unknown): string {
 const args = process.argv.slice(2)
 if (args[0] === 'sessions') {
   await showSessions(args.slice(1))
+} else if (args[0] === 'claims') {
+  await runClaims(args.slice(1))
 } else {
   await run(args)
+}
+
+/** Run claim recovery without loading project configuration or starting a server. */
+async function runClaims (args: string[]): Promise<void> {
+  const usage = 'Usage: domstack-sync claims <inspect|clear> <id> [--directory <path>]\n       domstack-sync claims repair --offline <gate|id> [--directory <path>] [--confirm]'
+  if (args.length === 1 && args[0] === '--help') {
+    console.log(usage)
+    return
+  }
+  try {
+    const { positionals: [command, target, ...extra], values } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: { directory: { type: 'string' }, offline: { type: 'boolean' }, confirm: { type: 'boolean' } },
+    })
+    if (!target || extra.length || (command === 'repair' ? !values.offline : values.offline || values.confirm)) {
+      throw new Error(usage)
+    }
+    const registry = createDestinationClaimRegistry(values.directory === undefined ? {} : { directory: values.directory })
+    if (command === 'inspect') console.log(JSON.stringify(await registry.inspect(target), null, 2))
+    else if (command === 'clear') {
+      await registry.clear(target)
+      console.log(`Cleared destination claim ${target}.`)
+    } else if (command === 'repair') {
+      const result = await registry.repairOffline(target, { confirm: Boolean(values.confirm) })
+      if (result.repaired) console.log(`Moved ${JSON.stringify(result.path)} to ${JSON.stringify(result.backup)}.`)
+      else console.log(`Would quarantine ${JSON.stringify(result.path)}. Stop all writers and disable restarts before repeating with --confirm.`)
+    } else throw new Error(usage)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exitCode = 1
+  }
 }
 
 async function run (args: string[]): Promise<void> {
@@ -143,6 +178,7 @@ async function run (args: string[]): Promise<void> {
   if (values.help) {
     await printHelpText({ options, pkgPath })
     process.stdout.write('\nUse domstack-sync sessions [id] [--json] to inspect local sessions.\n')
+    process.stdout.write('Use domstack-sync claims --help for destination claim recovery.\n')
     process.exit(0)
   }
 

@@ -1,6 +1,8 @@
 export { createServer } from './lib/server.ts'
 export { createLogger, logAccessUrls } from './lib/logger.ts'
 export { parseOptions } from './lib/options.ts'
+export { createDestinationClaimRegistry, DestinationConflictError } from './lib/destination-claims.ts'
+export type { DestinationClaimInfo } from './lib/destination-claims.ts'
 export { createSessionRegistry } from './lib/session-registry.ts'
 export type {
   SessionDetails,

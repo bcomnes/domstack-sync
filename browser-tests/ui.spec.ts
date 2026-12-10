@@ -88,12 +88,19 @@ test('sync-options UI mutates live browser click syncing', async ({ context, pag
   await clickSync.locator('label.toggle').click()
   await expect(clickSync.locator('input[name="active"]')).not.toBeChecked()
 
+  // The notification follows the click-sync options on both clients' sockets.
+  bs.notify('Click sync disabled')
+  await Promise.all([page, target].map(client => expect(client.locator('#__bs-notify__')).toHaveText('Click sync disabled')))
   await page.locator('#second-button').click()
-  await page.waitForTimeout(500)
-  await expect(target.locator('body')).not.toHaveAttribute('data-clicked', 'second')
+  // The input follows any leaked click through the same source and target sockets.
+  await page.locator('#relay-marker').fill('after the disabled click')
+  await expect(target.locator('#relay-marker')).toHaveValue('after the disabled click')
+  expect(await target.locator('body').getAttribute('data-clicked')).toBeNull()
 
   await clickSync.locator('label.toggle').click()
   await expect(clickSync.locator('input[name="active"]')).toBeChecked()
+  bs.notify('Click sync enabled')
+  await Promise.all([page, target].map(client => expect(client.locator('#__bs-notify__')).toHaveText('Click sync enabled')))
 
   await page.locator('#first-button').click()
   await expect.poll(() => target.evaluate(() => document.body.dataset['clicked'] ?? '')).toBe('first')
@@ -127,10 +134,14 @@ test('remote debug CSS outlining and depth toggle independently and restore page
   await page.addStyleTag({ content: 'main { outline: 2px dashed rgb(1, 2, 3); box-shadow: 1px 2px 3px rgb(4, 5, 6); background-color: rgb(7, 8, 9); }' })
   const styles = () => page.locator('main').evaluate((element) => {
     const style = getComputedStyle(element)
-    return { outline: style.outline, shadow: style.boxShadow, background: style.backgroundColor }
+    return {
+      outline: { color: style.outlineColor, style: style.outlineStyle, width: style.outlineWidth },
+      shadow: style.boxShadow,
+      background: style.backgroundColor,
+    }
   })
   const original = await styles()
-  const outlined = { ...original, outline: 'rgb(47, 79, 144) solid 1px' }
+  const outlined = { ...original, outline: { color: 'rgb(47, 79, 144)', style: 'solid', width: '1px' } }
   const depth = {
     ...original,
     shadow: 'rgba(0, 0, 0, 0.6) 0px 0px 16px 0px',
