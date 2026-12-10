@@ -24,20 +24,41 @@ jobs:
       with:
         node-version: 'lts/*'
     - run: npm install --no-package-lock
-    - if: runner.os == 'Linux'
-      run: npx playwright install --with-deps chromium
-    - if: runner.os != 'Linux'
-      run: npx playwright install chromium
     - run: npm run build
       env:
         npm_config_script_shell: bash # The clean scripts use POSIX shell syntax.
-    - run: npm test --color=always
+    - run: npm run test:lint
+    - run: npm run test:tsc
+    - run: npm run test:node-test
+
+  browser:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 'lts/*'
+    - run: npm install --no-package-lock
+    - run: npx playwright install --with-deps chromium
+    - run: npm run test:playwright
+
+  alpine:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
     - name: Test destination claims on Alpine
-      if: runner.os == 'Linux'
       run: docker run --rm -v "$PWD:/work:ro" -w /work node:lts-alpine node --test --test-reporter=dot lib/destination-claims.test.ts
 
   automerge:
-    needs: test
+    needs: [test, browser, alpine]
     if: ${{ github.actor == 'dependabot[bot]' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/actions/') }}
     runs-on: ubuntu-latest
     permissions:
