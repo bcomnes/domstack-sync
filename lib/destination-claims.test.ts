@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createDestinationClaimRegistry, DestinationConflictError } from './destination-claims.ts'
 
+/** Give each test a private claim store and an output path that does not yet exist. */
 async function fixture (t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'domstack-claims-'))
   t.after(() => rm(root, { recursive: true, force: true }))

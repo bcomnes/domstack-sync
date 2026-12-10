@@ -15,12 +15,14 @@ export interface DestinationClaimInfo {
   kind: 'build' | 'watch'
 }
 
+/** Reports which writer owns an overlapping destination and how to recover its claim. */
 export class DestinationConflictError extends Error {
   readonly code = 'DOMSTACK_DESTINATION_IN_USE'
 
   readonly destination: string
   readonly owner: DestinationClaimInfo
 
+  /** Format recovery commands for the blocking claim, even when the owner holds a different path. */
   constructor (destination: string, owner: DestinationClaimInfo, directory: string) {
     super([
       `Destination is in use by another domstack build or watcher: ${JSON.stringify(destination)}`,
@@ -36,6 +38,7 @@ export class DestinationConflictError extends Error {
   }
 }
 
+/** Choose a per-user store that stays the same across shells with different temporary directories. */
 function defaultDirectory (): string {
   const uid = process.getuid?.()
   return uid === undefined
@@ -43,10 +46,12 @@ function defaultDirectory (): string {
     : join('/tmp', `domstack-destination-claims-${uid}`)
 }
 
+/** Identify the expected errno without treating unrelated filesystem or process errors as recoverable. */
 function hasCode (error: unknown, code: string): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === code
 }
 
+/** Resolve symlink aliases through the closest existing ancestor, even before output is created. */
 async function canonicalPath (path: string): Promise<string> {
   try {
     return await realpath(path)
@@ -64,6 +69,7 @@ async function canonicalPath (path: string): Promise<string> {
   }
 }
 
+/** Compare path components, folding case and Unicode conservatively on macOS and Windows. */
 function inside (parent: string, child: string): boolean {
   if (process.platform === 'darwin' || process.platform === 'win32') {
     parent = parent.normalize('NFC').toLowerCase()
@@ -73,10 +79,12 @@ function inside (parent: string, child: string): boolean {
   return remainder === '' || (!isAbsolute(remainder) && remainder !== '..' && !remainder.startsWith(`..${sep}`))
 }
 
+/** Treat identical destinations and either nesting order as conflicts, but not sibling paths. */
 function overlaps (a: string, b: string): boolean {
   return inside(a, b) || inside(b, a)
 }
 
+/** Validate a stored claim against its filename and the values safe for a local PID probe. */
 function isRecord (value: unknown, id: string): value is DestinationClaimInfo {
   if (!value || typeof value !== 'object') return false
   const record = value as Partial<DestinationClaimInfo>
@@ -87,10 +95,12 @@ function isRecord (value: unknown, id: string): value is DestinationClaimInfo {
     (record.kind === 'build' || record.kind === 'watch')
 }
 
+/** Coordinate cooperating output writers in one private, local store and PID namespace. */
 export function createDestinationClaimRegistry ({ directory = defaultDirectory() }: { directory?: string } = {}) {
   directory = resolve(directory)
   const gate = join(directory, 'gate')
 
+  /** Require a real directory and verify owner-only access on platforms with POSIX permissions. */
   async function checkDirectory (create: boolean): Promise<void> {
     if (create) await mkdir(directory, { recursive: true, mode: 0o700 })
     const stat = await lstat(directory)
@@ -100,11 +110,13 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
     }
   }
 
+  /** Map a validated claim ID to one record within the store, never to an arbitrary path. */
   function recordPath (id: string): string {
     if (id.length !== 36 || !idPattern.test(id)) throw new Error('Invalid destination claim ID')
     return join(directory, `${id}.json`)
   }
 
+  /** Read a regular claim file and fail closed if its contents cannot establish ownership. */
   async function read (id: string): Promise<DestinationClaimInfo> {
     const path = recordPath(id)
     if (!(await lstat(path)).isFile()) throw new Error(`Not a regular claim record: ${JSON.stringify(path)}`)
@@ -120,6 +132,7 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
     return data
   }
 
+  /** Serialize claim mutations under the registry gate without stealing an apparently abandoned gate. */
   async function transact<T> (operation: () => Promise<T>, create = false): Promise<T> {
     await checkDirectory(create)
     for (let attempt = 0; ; attempt++) {
@@ -143,6 +156,7 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
 
   return {
     directory,
+    /** Acquire a non-overlapping destination before cleaning or writing any output. */
     async claim (path: string, kind: DestinationClaimInfo['kind'] = 'build') {
       const destination = await canonicalPath(resolve(path))
       const namespace = await canonicalPath(directory)
@@ -165,6 +179,7 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
       let release: Promise<void> | undefined
       return {
         ...info,
+        /** Release only this claim after writes drain; failed releases can be retried. */
         release: () => (release ??= transact(async () => {
           await rm(recordPath(info.id), { force: true })
         }).catch(error => {
@@ -173,10 +188,12 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
         })),
       }
     },
+    /** Read the owner metadata for a claim without changing or reclaiming it. */
     async inspect (id: string) {
       await checkDirectory(false)
       return read(id)
     },
+    /** Remove a claim only after confirming under the gate that its recorded local PID is absent. */
     async clear (id: string) {
       await transact(async () => {
         const owner = await read(id)
@@ -192,6 +209,10 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
         throw new Error(`Cannot clear claim ${id}: PID ${owner.pid} may still be running. Stop the owner first. If the PID was reused, stop all writers using this store before running domstack-sync claims repair --offline ${id}.`)
       })
     },
+    /**
+     * Preview or quarantine one registry entry without touching generated output.
+     * The caller must stop all writers and prevent restarts before confirming.
+     */
     async repairOffline (target: string, { confirm = false } = {}) {
       await checkDirectory(false)
       const path = target === 'gate' ? gate : recordPath(target)

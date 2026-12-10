@@ -134,6 +134,7 @@ if (args[0] === 'sessions') {
   await run(args)
 }
 
+/** Run claim recovery without loading project configuration or starting a server. */
 async function runClaims (args: string[]): Promise<void> {
   const usage = 'Usage: domstack-sync claims <inspect|clear> <id> [--directory <path>]\n       domstack-sync claims repair --offline <gate|id> [--directory <path>] [--confirm]'
   if (args.length === 1 && args[0] === '--help') {
