@@ -127,10 +127,14 @@ test('remote debug CSS outlining and depth toggle independently and restore page
   await page.addStyleTag({ content: 'main { outline: 2px dashed rgb(1, 2, 3); box-shadow: 1px 2px 3px rgb(4, 5, 6); background-color: rgb(7, 8, 9); }' })
   const styles = () => page.locator('main').evaluate((element) => {
     const style = getComputedStyle(element)
-    return { outline: style.outline, shadow: style.boxShadow, background: style.backgroundColor }
+    return {
+      outline: { color: style.outlineColor, style: style.outlineStyle, width: style.outlineWidth },
+      shadow: style.boxShadow,
+      background: style.backgroundColor,
+    }
   })
   const original = await styles()
-  const outlined = { ...original, outline: 'rgb(47, 79, 144) solid 1px' }
+  const outlined = { ...original, outline: { color: 'rgb(47, 79, 144)', style: 'solid', width: '1px' } }
   const depth = {
     ...original,
     shadow: 'rgba(0, 0, 0, 0.6) 0px 0px 16px 0px',
