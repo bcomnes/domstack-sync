@@ -8,12 +8,12 @@ export default defineConfig({
     timeout: 5_000,
   },
   fullyParallel: false,
-  workers: 1,
+  workers: 2,
   reporter: 'list',
   outputDir: 'test-results/playwright',
   use: {
     ...devices['Desktop Chrome'],
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
   },
   projects: [
     {

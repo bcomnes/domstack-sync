@@ -1,4 +1,4 @@
-import { expect, gotoAndWaitForClient, test, waitForNoClientUpdate } from './support.ts'
+import { expect, gotoAndWaitForClient, test, waitForClientUpdate, waitForNoClientUpdate } from './support.ts'
 
 for (const mode of ['document', 'element', 'mapped element'] as const) {
   test(`applies synced ${mode} positions instantly without disabling local smooth scrolling`, async ({ context, page, startServer }) => {
@@ -136,7 +136,7 @@ test('mirrors clicks by legacy tagName plus index targeting', async ({ context, 
 test('ignores path-scoped ghost events after SPA history navigation changes pathname', async ({ context, page, startServer }) => {
   const bs = await startServer()
   const target = await context.newPage()
-  await Promise.all([
+  const [sourceInfo] = await Promise.all([
     gotoAndWaitForClient(page, bs, '/clicks.html#source'),
     gotoAndWaitForClient(target, bs, '/clicks.html#target'),
   ])
@@ -144,10 +144,14 @@ test('ignores path-scoped ghost events after SPA history navigation changes path
   await target.evaluate(() => history.pushState({}, '', '/spa-target.html'))
   await expect(target).toHaveURL(/\/spa-target\.html/)
 
-  await page.locator('#second-button').click()
-  await page.waitForTimeout(500)
-
-  expect(await target.evaluate(() => document.body.dataset['clicked'] ?? '')).toBe('')
+  await Promise.all([
+    waitForClientUpdate(bs, info => info.id === sourceInfo.id),
+    page.locator('#second-button').click(),
+  ])
+  // The server queues the relayed click before this notification on the same socket.
+  bs.notify('Click relay processed')
+  await expect(target.locator('#__bs-notify__')).toHaveText('Click relay processed')
+  expect(await target.locator('body').getAttribute('data-clicked')).toBeNull()
 })
 
 test('mirrors link clicks as browser navigation', async ({ context, page, startServer }) => {

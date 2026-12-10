@@ -88,12 +88,19 @@ test('sync-options UI mutates live browser click syncing', async ({ context, pag
   await clickSync.locator('label.toggle').click()
   await expect(clickSync.locator('input[name="active"]')).not.toBeChecked()
 
+  // The notification follows the click-sync options on both clients' sockets.
+  bs.notify('Click sync disabled')
+  await Promise.all([page, target].map(client => expect(client.locator('#__bs-notify__')).toHaveText('Click sync disabled')))
   await page.locator('#second-button').click()
-  await page.waitForTimeout(500)
-  await expect(target.locator('body')).not.toHaveAttribute('data-clicked', 'second')
+  // The input follows any leaked click through the same source and target sockets.
+  await page.locator('#relay-marker').fill('after the disabled click')
+  await expect(target.locator('#relay-marker')).toHaveValue('after the disabled click')
+  expect(await target.locator('body').getAttribute('data-clicked')).toBeNull()
 
   await clickSync.locator('label.toggle').click()
   await expect(clickSync.locator('input[name="active"]')).toBeChecked()
+  bs.notify('Click sync enabled')
+  await Promise.all([page, target].map(client => expect(client.locator('#__bs-notify__')).toHaveText('Click sync enabled')))
 
   await page.locator('#first-button').click()
   await expect.poll(() => target.evaluate(() => document.body.dataset['clicked'] ?? '')).toBe('first')
