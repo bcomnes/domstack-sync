@@ -232,6 +232,7 @@ async function run (args: string[]): Promise<void> {
   function removeSignals () {
     process.off('SIGINT', stop)
     process.off('SIGTERM', stop)
+    process.off('SIGHUP', stop)
   }
   function stop () {
     shutdown ??= starting.then(close => close()).catch(error => {
@@ -241,6 +242,7 @@ async function run (args: string[]): Promise<void> {
   }
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
+  process.on('SIGHUP', stop)
   try {
     await starting
   } catch (error) {
