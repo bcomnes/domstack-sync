@@ -58,8 +58,9 @@ Library consumers can use `createDestinationClaimRegistry()` to prevent concurre
 Acquire with `registry.claim(destination, 'build')` (or `'watch'`) before cleaning or writing, and call `await claim.release()` after all writes have drained.
 All cooperating writers must use the same private, local claim store and must share a PID namespace.
 
-If a conflict reports a claim ID, stop the owning writer and retry first.
-If it crashed, use `domstack-sync claims inspect <id>` and then `domstack-sync claims clear <id>`.
+If an owning writer exits abnormally without releasing its claim (for example after `SIGKILL` or a crash), the next overlapping `claim()` automatically reclaims it once the recorded local PID is confirmed absent (while preserving paused processes and failing closed across mismatched hosts or PID namespaces).
+Use `domstack-sync claims list [--json]` to see current claims and whether each appears live or stale.
+If a conflict still reports a claim ID, stop the owning writer and retry first, or use `domstack-sync claims inspect <id>` and `domstack-sync claims clear <id>`.
 Clearing refuses if the owner PID cannot be confirmed absent; a paused, inaccessible, or reused PID is not safe to clear online.
 Use `--directory <path>` with these commands if the caller configured a non-default store.
 

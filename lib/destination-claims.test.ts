@@ -39,7 +39,7 @@ test('serializes competing claims, detects nested paths in either order, and all
   await assert.rejects(access(dest), { code: 'ENOENT' })
 })
 
-test('refuses live owners and keeps crashed claims until explicitly cleared', { timeout: 10000 }, async t => {
+test('protects live and paused owners, and auto-reclaims crashed claims on the next claim', { timeout: 10000 }, async t => {
   const { directory, registry, dest } = await fixture(t)
   const moduleUrl = new URL('./destination-claims.ts', import.meta.url).href
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
@@ -60,18 +60,82 @@ test('refuses live owners and keeps crashed claims until explicitly cleared', { 
     if (process.platform !== 'win32') assert.equal(child.kill('SIGSTOP'), true)
     await assert.rejects(registry.clear(id), /may still be running/)
     await assert.rejects(registry.claim(dest), DestinationConflictError)
+    const liveEntries = await registry.list()
+    assert.equal(liveEntries.length, 1)
+    assert.equal(liveEntries[0]?.id, id)
+    assert.equal(liveEntries[0]?.stale, false)
   } finally {
     child.kill('SIGKILL')
     await exited
   }
   if (typeof id !== 'string') throw new Error('Invalid owner claim ID')
   assert.equal((await registry.inspect(id)).pid, child.pid)
-  await assert.rejects(registry.claim(dest), DestinationConflictError)
-  await registry.clear(id)
+  const staleEntries = await registry.list()
+  assert.equal(staleEntries.length, 1)
+  assert.equal(staleEntries[0]?.id, id)
+  assert.equal(staleEntries[0]?.stale, true)
   const next = await registry.claim(dest)
+  assert.notEqual(next.id, id)
+  await assert.rejects(registry.inspect(id), { code: 'ENOENT' })
   await assert.rejects(registry.clear(id), { code: 'ENOENT' })
   assert.equal((await registry.inspect(next.id)).id, next.id)
   await next.release()
+  assert.deepEqual(await registry.list(), [])
+})
+
+test('clears dead claims manually and fails closed for mismatched host or PID namespace', { timeout: 10000 }, async t => {
+  const { directory, registry, dest } = await fixture(t)
+  await mkdir(directory, { mode: 0o700 })
+
+  // Spawn and kill a process to guarantee a dead PID that is unlikely to be immediately reused.
+  const dead = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' })
+  await once(dead, 'exit')
+  assert.ok(dead.pid)
+  const deadPid = dead.pid
+
+  // Legacy v1 record (no host/namespace metadata) with a dead PID can be cleared manually.
+  const legacyId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+  await writeFile(join(directory, `${legacyId}.json`), JSON.stringify({
+    version: 1,
+    id: legacyId,
+    destination: dest,
+    pid: deadPid,
+    startedAt: Date.now(),
+    kind: 'build',
+  }), { mode: 0o600 })
+  await registry.clear(legacyId)
+  await assert.rejects(registry.inspect(legacyId), { code: 'ENOENT' })
+
+  // A record from a different host must fail closed even when the PID is absent locally.
+  const remoteId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+  await writeFile(join(directory, `${remoteId}.json`), JSON.stringify({
+    version: 1,
+    id: remoteId,
+    destination: dest,
+    pid: deadPid,
+    startedAt: Date.now(),
+    kind: 'watch',
+    host: 'definitely-another-host.invalid',
+  }), { mode: 0o600 })
+  await assert.rejects(registry.claim(dest), DestinationConflictError)
+  await assert.rejects(registry.clear(remoteId), /may still be running/)
+  assert.equal((await registry.list())[0]?.stale, false)
+  await registry.repairOffline(remoteId, { confirm: true })
+
+  // A record from a different PID namespace must also fail closed.
+  const otherNsId = 'cccccccc-cccc-cccc-cccc-cccccccccccc'
+  await writeFile(join(directory, `${otherNsId}.json`), JSON.stringify({
+    version: 1,
+    id: otherNsId,
+    destination: dest,
+    pid: deadPid,
+    startedAt: Date.now(),
+    kind: 'watch',
+    pidNamespace: 'pid:[9999999999]',
+  }), { mode: 0o600 })
+  await assert.rejects(registry.claim(dest), DestinationConflictError)
+  await assert.rejects(registry.clear(otherNsId), /may still be running/)
+  await registry.repairOffline(otherNsId, { confirm: true })
 })
 
 test('fails closed for malformed records and abandoned gates; repair previews before quarantining', async t => {

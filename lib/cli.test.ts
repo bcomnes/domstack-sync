@@ -18,12 +18,22 @@ import { createDestinationClaimRegistry } from './destination-claims.ts'
 const __dirname = fileURLToPath(new URL('.', import.meta.url))
 const cliPath = resolve(__dirname, 'cli.ts')
 
-test('cli: claims inspects owners, refuses a live clear, and requires confirmation for offline repair', async t => {
+test('cli: claims lists, inspects owners, refuses a live clear, and requires confirmation for offline repair', async t => {
   const root = mkdtempSync(join(tmpdir(), 'dss-cli-claims-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const directory = join(root, 'claims')
-  const owner = await createDestinationClaimRegistry({ directory }).claim(join(root, 'public'))
   const options = ['--directory', directory]
+  const emptyList = await run(['claims', 'list', ...options])
+  assert.equal(emptyList.code, 0, emptyList.stderr)
+  assert.match(emptyList.stdout, /No destination claims\./)
+  const owner = await createDestinationClaimRegistry({ directory }).claim(join(root, 'public'))
+  const listed = await run(['claims', 'list', ...options])
+  assert.equal(listed.code, 0, listed.stderr)
+  assert.match(listed.stdout, new RegExp(`${owner.id}\\tlive\\tbuild\\tpid=${process.pid}\\t`))
+  const listedJson = await run(['claims', 'list', '--json', ...options])
+  assert.equal(listedJson.code, 0, listedJson.stderr)
+  assert.equal(JSON.parse(listedJson.stdout)[0].id, owner.id)
+  assert.equal(JSON.parse(listedJson.stdout)[0].stale, false)
   const inspected = await run(['claims', 'inspect', owner.id, ...options])
   assert.equal(inspected.code, 0, inspected.stderr)
   assert.equal(JSON.parse(inspected.stdout).pid, process.pid)

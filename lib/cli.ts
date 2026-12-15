@@ -136,7 +136,11 @@ if (args[0] === 'sessions') {
 
 /** Run claim recovery without loading project configuration or starting a server. */
 async function runClaims (args: string[]): Promise<void> {
-  const usage = 'Usage: domstack-sync claims <inspect|clear> <id> [--directory <path>]\n       domstack-sync claims repair --offline <gate|id> [--directory <path>] [--confirm]'
+  const usage = [
+    'Usage: domstack-sync claims list [--directory <path>] [--json]',
+    '       domstack-sync claims <inspect|clear> <id> [--directory <path>]',
+    '       domstack-sync claims repair --offline <gate|id> [--directory <path>] [--confirm]',
+  ].join('\n')
   if (args.length === 1 && args[0] === '--help') {
     console.log(usage)
     return
@@ -145,12 +149,31 @@ async function runClaims (args: string[]): Promise<void> {
     const { positionals: [command, target, ...extra], values } = parseArgs({
       args,
       allowPositionals: true,
-      options: { directory: { type: 'string' }, offline: { type: 'boolean' }, confirm: { type: 'boolean' } },
+      options: {
+        directory: { type: 'string' },
+        offline: { type: 'boolean' },
+        confirm: { type: 'boolean' },
+        json: { type: 'boolean' },
+      },
     })
-    if (!target || extra.length || (command === 'repair' ? !values.offline : values.offline || values.confirm)) {
+    const registry = createDestinationClaimRegistry(values.directory === undefined ? {} : { directory: values.directory })
+    if (command === 'list') {
+      if (target || extra.length || values.offline || values.confirm) throw new Error(usage)
+      const claims = await registry.list()
+      if (values.json) {
+        console.log(JSON.stringify(claims, null, 2))
+      } else if (claims.length === 0) {
+        console.log('No destination claims.')
+      } else {
+        for (const claim of claims) {
+          console.log(`${claim.id}\t${claim.stale ? 'stale' : 'live'}\t${claim.kind}\tpid=${claim.pid}\t${claim.destination}`)
+        }
+      }
+      return
+    }
+    if (!target || extra.length || values.json || (command === 'repair' ? !values.offline : values.offline || values.confirm)) {
       throw new Error(usage)
     }
-    const registry = createDestinationClaimRegistry(values.directory === undefined ? {} : { directory: values.directory })
     if (command === 'inspect') console.log(JSON.stringify(await registry.inspect(target), null, 2))
     else if (command === 'clear') {
       await registry.clear(target)
@@ -268,6 +291,7 @@ async function run (args: string[]): Promise<void> {
   function removeSignals () {
     process.off('SIGINT', stop)
     process.off('SIGTERM', stop)
+    process.off('SIGHUP', stop)
   }
   function stop () {
     shutdown ??= starting.then(close => close()).catch(error => {
@@ -277,6 +301,7 @@ async function run (args: string[]): Promise<void> {
   }
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
+  process.on('SIGHUP', stop)
   try {
     await starting
   } catch (error) {

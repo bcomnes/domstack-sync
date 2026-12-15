@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { lstat, mkdir, readFile, readdir, readlink, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { homedir, hostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -13,6 +13,21 @@ export interface DestinationClaimInfo {
   pid: number
   startedAt: number
   kind: 'build' | 'watch'
+  host?: string
+  pidNamespace?: string
+  bootId?: string
+  processStartTime?: number
+}
+
+export interface DestinationClaimEntry extends DestinationClaimInfo {
+  stale: boolean
+}
+
+interface ProcessIdentity {
+  host: string
+  pidNamespace: string | undefined
+  bootId: string | undefined
+  processStartTime: number | undefined
 }
 
 /** Reports which writer owns an overlapping destination and how to recover its claim. */
@@ -84,6 +99,83 @@ function overlaps (a: string, b: string): boolean {
   return inside(a, b) || inside(b, a)
 }
 
+/** Validate optional string identity metadata on a stored claim. */
+function isOptionalNonEmptyString (value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && value.length > 0)
+}
+
+/** Validate optional non-negative integer metadata on a stored claim. */
+function isOptionalNonNegativeSafeInt (value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+}
+
+/** Extract Linux procfs field 22 (starttime in clock ticks since boot) for PID-reuse detection. */
+function parseLinuxProcessStartTime (stat: string): number | undefined {
+  const endOfComm = stat.lastIndexOf(')')
+  if (endOfComm < 0) return undefined
+  const fields = stat.slice(endOfComm + 1).trim().split(/\s+/)
+  const raw = fields[19]
+  if (!raw || !/^\d+$/.test(raw)) return undefined
+  const value = Number(raw)
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+/** Read a Linux process's kernel start time; returns null on ENOENT and undefined if unavailable. */
+async function readLinuxProcessStartTime (pid: number): Promise<number | null | undefined> {
+  if (process.platform !== 'linux') return undefined
+  try {
+    return parseLinuxProcessStartTime(await readFile(`/proc/${pid}/stat`, 'utf8'))
+  } catch (error) {
+    if (hasCode(error, 'ENOENT')) return null
+    return undefined
+  }
+}
+
+let cachedIdentity: Promise<ProcessIdentity> | undefined
+
+/** Capture local host, PID namespace, boot ID, and process start time once per process. */
+function getProcessIdentity (): Promise<ProcessIdentity> {
+  return (cachedIdentity ??= (async () => {
+    const host = hostname()
+    if (process.platform !== 'linux') {
+      return { host, pidNamespace: undefined, bootId: undefined, processStartTime: undefined }
+    }
+    const [pidNamespace, bootId, processStartTime] = await Promise.all([
+      readlink('/proc/self/ns/pid').catch(() => undefined),
+      readFile('/proc/sys/kernel/random/boot_id', 'utf8').then(text => text.trim() || undefined, () => undefined),
+      readLinuxProcessStartTime(process.pid).then(value => value ?? undefined),
+    ])
+    return { host, pidNamespace, bootId, processStartTime }
+  })())
+}
+
+/** Return true only when the recorded claim owner is provably no longer running. */
+async function isOwnerDead (owner: DestinationClaimInfo): Promise<boolean> {
+  const identity = await getProcessIdentity()
+  if (owner.host !== undefined && owner.host !== identity.host) return false
+  if (owner.pidNamespace !== undefined && owner.pidNamespace !== identity.pidNamespace) return false
+  if (owner.bootId !== undefined && identity.bootId !== undefined && owner.bootId !== identity.bootId) return true
+  if (owner.pid === process.pid) {
+    if (owner.processStartTime !== undefined && identity.processStartTime !== undefined) {
+      return owner.processStartTime !== identity.processStartTime
+    }
+    return false
+  }
+  try {
+    process.kill(owner.pid, 0)
+  } catch (error) {
+    if (hasCode(error, 'ESRCH')) return true
+    if (hasCode(error, 'EPERM')) return false
+    throw error
+  }
+  if (owner.processStartTime !== undefined && identity.processStartTime !== undefined) {
+    const liveStartTime = await readLinuxProcessStartTime(owner.pid)
+    if (liveStartTime === null) return true
+    if (liveStartTime !== undefined && liveStartTime !== owner.processStartTime) return true
+  }
+  return false
+}
+
 /** Validate a stored claim against its filename and the values safe for a local PID probe. */
 function isRecord (value: unknown, id: string): value is DestinationClaimInfo {
   if (!value || typeof value !== 'object') return false
@@ -92,7 +184,11 @@ function isRecord (value: unknown, id: string): value is DestinationClaimInfo {
     typeof record.destination === 'string' && isAbsolute(record.destination) &&
     typeof record.pid === 'number' && Number.isInteger(record.pid) && record.pid > 0 && record.pid <= 0x7fffffff &&
     typeof record.startedAt === 'number' && Number.isSafeInteger(record.startedAt) && record.startedAt >= 0 &&
-    (record.kind === 'build' || record.kind === 'watch')
+    (record.kind === 'build' || record.kind === 'watch') &&
+    isOptionalNonEmptyString(record.host) &&
+    isOptionalNonEmptyString(record.pidNamespace) &&
+    isOptionalNonEmptyString(record.bootId) &&
+    isOptionalNonNegativeSafeInt(record.processStartTime)
 }
 
 /** Coordinate cooperating output writers in one private, local store and PID namespace. */
@@ -161,12 +257,30 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
       const destination = await canonicalPath(resolve(path))
       const namespace = await canonicalPath(directory)
       if (overlaps(namespace, destination)) throw new Error(`Destination overlaps the claim store: ${JSON.stringify(destination)}`)
-      const info: DestinationClaimInfo = { version: 1, id: randomUUID(), destination, pid: process.pid, startedAt: Date.now(), kind }
+      const identity = await getProcessIdentity()
+      const info: DestinationClaimInfo = {
+        version: 1,
+        id: randomUUID(),
+        destination,
+        pid: process.pid,
+        startedAt: Date.now(),
+        kind,
+        ...(identity.host ? { host: identity.host } : {}),
+        ...(identity.pidNamespace ? { pidNamespace: identity.pidNamespace } : {}),
+        ...(identity.bootId ? { bootId: identity.bootId } : {}),
+        ...(identity.processStartTime !== undefined ? { processStartTime: identity.processStartTime } : {}),
+      }
       await transact(async () => {
         for (const file of await readdir(directory)) {
           if (!file.endsWith('.json')) continue
-          const owner = await read(file.slice(0, -5))
-          if (overlaps(owner.destination, destination)) throw new DestinationConflictError(destination, owner, directory)
+          const id = file.slice(0, -5)
+          const owner = await read(id)
+          if (!overlaps(owner.destination, destination)) continue
+          if (await isOwnerDead(owner)) {
+            await rm(recordPath(id), { force: true })
+            continue
+          }
+          throw new DestinationConflictError(destination, owner, directory)
         }
         const temp = join(directory, `.${info.id}.tmp`)
         try {
@@ -188,23 +302,41 @@ export function createDestinationClaimRegistry ({ directory = defaultDirectory()
         })),
       }
     },
+    /** List all stored claims with whether each owner appears stale, without modifying them. */
+    async list (): Promise<DestinationClaimEntry[]> {
+      try {
+        await checkDirectory(false)
+      } catch (error) {
+        if (hasCode(error, 'ENOENT')) return []
+        throw error
+      }
+      const entries: DestinationClaimEntry[] = []
+      for (const file of await readdir(directory)) {
+        if (!file.endsWith('.json')) continue
+        const id = file.slice(0, -5)
+        let owner: DestinationClaimInfo
+        try {
+          owner = await read(id)
+        } catch (error) {
+          if (hasCode(error, 'ENOENT')) continue
+          throw error
+        }
+        entries.push({ ...owner, stale: await isOwnerDead(owner) })
+      }
+      return entries.sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+    },
     /** Read the owner metadata for a claim without changing or reclaiming it. */
     async inspect (id: string) {
       await checkDirectory(false)
       return read(id)
     },
-    /** Remove a claim only after confirming under the gate that its recorded local PID is absent. */
+    /** Remove a claim only after confirming under the gate that its recorded owner is no longer running. */
     async clear (id: string) {
       await transact(async () => {
         const owner = await read(id)
-        try {
-          process.kill(owner.pid, 0)
-        } catch (error) {
-          if (hasCode(error, 'ESRCH')) {
-            await rm(recordPath(id))
-            return
-          }
-          if (!hasCode(error, 'EPERM')) throw error
+        if (await isOwnerDead(owner)) {
+          await rm(recordPath(id))
+          return
         }
         throw new Error(`Cannot clear claim ${id}: PID ${owner.pid} may still be running. Stop the owner first. If the PID was reused, stop all writers using this store before running domstack-sync claims repair --offline ${id}.`)
       })
