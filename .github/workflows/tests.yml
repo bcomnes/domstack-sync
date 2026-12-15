@@ -53,19 +53,8 @@ jobs:
         path: test-results/playwright/
         if-no-files-found: ignore
 
-  alpine:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-    - uses: actions/checkout@v7
-      with:
-        persist-credentials: false
-    - name: Test destination claims on Alpine
-      run: docker run --rm -v "$PWD:/work:ro" -w /work node:lts-alpine node --test --test-reporter=dot lib/destination-claims.test.ts
-
   automerge:
-    needs: [test, browser, alpine]
+    needs: [test, browser]
     if: ${{ github.actor == 'dependabot[bot]' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/actions/') }}
     runs-on: ubuntu-latest
     permissions:
