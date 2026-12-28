@@ -44,7 +44,7 @@
   "dependencies": {
     "@fastify/cors": "^11.2.0",
     "@fastify/formbody": "^9.0.0",
-    "@fastify/middie": "^9.3.2",
+    "@fastify/middie": "^10.0.0",
     "@fastify/static": "^11.0.0",
     "argsclopts": "^1.0.5",
     "chokidar": "^6.0.0",
